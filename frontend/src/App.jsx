@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './store/AuthContext'
 import { useState, useEffect, createContext, useContext } from 'react'
 import LoginPage from './pages/LoginPage'
+import LoginCallback from './pages/LoginCallback'
 import OfflineBanner from './components/OfflineBanner'
 import SalesDashboard from './pages/SalesDashboard'
 import ManagementDashboard from './pages/ManagementDashboard'
@@ -69,6 +70,7 @@ export default function App() {
           <ThemeToggle />
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/login/callback" element={<LoginCallback />} />
             <Route
               path="/dashboard"
               element={

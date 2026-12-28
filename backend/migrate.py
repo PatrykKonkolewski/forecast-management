@@ -2,6 +2,8 @@ from app.core.database import engine
 from sqlalchemy import text
 
 with engine.connect() as conn:
+    conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS oid VARCHAR(36)"))
+    conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_oid ON users (oid)"))
     conn.execute(text("ALTER TABLE forecasts ADD COLUMN IF NOT EXISTS wdrozenie VARCHAR(3) DEFAULT 'nie'"))
     conn.execute(text("ALTER TABLE forecasts ADD COLUMN IF NOT EXISTS producent VARCHAR(255)"))
     conn.execute(text("ALTER TABLE forecasts ADD COLUMN IF NOT EXISTS data_faktury VARCHAR(50)"))

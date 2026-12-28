@@ -1,6 +1,15 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../store/AuthContext'
+import { authApi } from '../utils/api'
+
+const SSO_ERRORS = {
+  denied: 'Logowanie przez Microsoft zostało odrzucone lub anulowane. Jeśli nie masz dostępu do aplikacji, napisz do IT.',
+  state: 'Sesja logowania wygasła. Spróbuj ponownie.',
+  token: 'Nie udało się zweryfikować logowania Microsoft. Spróbuj ponownie.',
+  account: 'To konto nie może zostać zalogowane (brak e-maila lub konflikt konta). Skontaktuj się z administratorem.',
+  inactive: 'Twoje konto jest nieaktywne. Skontaktuj się z administratorem.',
+}
 
 export default function LoginPage() {
   const { login, loading } = useAuth()
@@ -8,6 +17,13 @@ export default function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [cfg, setCfg] = useState({ sso: false, local: true })
+
+  useEffect(() => {
+    authApi.config().then(({ data }) => setCfg(data)).catch(() => {})
+    const code = new URLSearchParams(window.location.search).get('sso_error')
+    if (code) setError(SSO_ERRORS[code] || 'Logowanie przez Microsoft nie powiodło się.')
+  }, [])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -34,7 +50,16 @@ export default function LoginPage() {
         </div>
 
         <div className="card p-6">
-          <form onSubmit={handleSubmit} className="space-y-4">
+          {cfg.sso && (
+            <a href="/api/auth/sso/login" className="btn-primary w-full py-2.5 block text-center">
+              Zaloguj przez Microsoft
+            </a>
+          )}
+          {cfg.sso && cfg.local && <div className="text-center text-slate-400 text-xs my-4">lub</div>}
+          {!cfg.local && error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded-lg mt-4">{error}</div>
+          )}
+          {cfg.local && <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="label">Email</label>
               <input
@@ -72,7 +97,7 @@ export default function LoginPage() {
             >
               {loading ? 'Logowanie...' : 'Zaloguj się'}
             </button>
-          </form>
+          </form>}
         </div>
 
         <p className="text-center text-slate-400 text-xs mt-6 font-mono">

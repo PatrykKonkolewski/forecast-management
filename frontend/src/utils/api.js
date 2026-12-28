@@ -23,6 +23,7 @@ api.interceptors.response.use(
 export const authApi = {
   login: (email, password) => api.post('/auth/login', { email, password }),
   me: () => api.get('/auth/me'),
+  config: () => api.get('/auth/config'),
 }
 
 export const forecastApi = {

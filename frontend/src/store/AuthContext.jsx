@@ -23,6 +23,20 @@ export function AuthProvider({ children }) {
     }
   }
 
+  // Logowanie przez Microsoft: backend przekazuje własny token w adresie, dane użytkownika pobieramy z /auth/me
+  const loginWithToken = async (token) => {
+    localStorage.setItem('token', token)
+    try {
+      const { data } = await authApi.me()
+      localStorage.setItem('user', JSON.stringify(data))
+      setUser(data)
+      return data
+    } catch (e) {
+      localStorage.removeItem('token')
+      throw e
+    }
+  }
+
   const logout = () => {
     localStorage.removeItem('token')
     localStorage.removeItem('user')
@@ -30,7 +44,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, loading }}>
+    <AuthContext.Provider value={{ user, login, loginWithToken, logout, loading }}>
       {children}
     </AuthContext.Provider>
   )

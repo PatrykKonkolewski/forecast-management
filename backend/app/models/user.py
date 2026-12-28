@@ -21,6 +21,7 @@ class User(Base):
     full_name = Column(String(255), nullable=False)
     hashed_password = Column(String(255), nullable=False)
     role = Column(Enum(UserRole), nullable=False, default=UserRole.SALES)
+    oid = Column(String(36), unique=True, index=True, nullable=True)  # identyfikator z Entra
     is_active = Column(Boolean, default=True, nullable=False)
 
     forecasts = relationship("Forecast", back_populates="user", cascade="all, delete-orphan")
