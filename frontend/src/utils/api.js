@@ -38,6 +38,14 @@ export const forecastApi = {
   }),
   updateGroup: (groupId, data) => api.put(`/forecasts/recurring/group/${groupId}`, data),
   createRecurring: (data) => api.post('/forecasts/recurring', data),
+  importXlsx: (file, dryRun = true, userId = '') => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return api.post('/forecasts/management/import', fd, {
+      params: { dry_run: dryRun, ...(userId ? { user_id: userId } : {}) },
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
 
   // Management
   getAll: (params) => api.get('/forecasts', { params }),

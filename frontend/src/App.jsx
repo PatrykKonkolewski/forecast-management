@@ -32,7 +32,7 @@ function ThemeToggle() {
 function RequireAuth({ children, role }) {
   const { user } = useAuth()
   if (!user) return <Navigate to="/login" replace />
-  if (role && user.role !== role) {
+  if (role && ![].concat(role).includes(user.role)) {
     return <Navigate to={user.role === 'management' ? '/management' : '/dashboard'} replace />
   }
   return children
@@ -72,7 +72,7 @@ export default function App() {
             <Route
               path="/dashboard"
               element={
-                <RequireAuth role="sales">
+                <RequireAuth role={['sales', 'management']}>
                   <SalesDashboard />
                 </RequireAuth>
               }

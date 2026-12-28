@@ -3,6 +3,7 @@ import { forecastApi, usersApi } from '../utils/api'
 import Navbar from '../components/Navbar'
 import StatsCards from '../components/StatsCards'
 import ForecastTable from '../components/ForecastTable'
+import ImportModal from '../components/ImportModal'
 import { STAGE_CONFIG, formatPLN } from '../utils/format.jsx'
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, Legend
@@ -29,6 +30,7 @@ export default function ManagementDashboard() {
   const [selected, setSelected] = useState(new Set())
   const [wdrozenieFilter, setWdrozenieFilter] = useState(null)
   const [exportOpen, setExportOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const [chartYear, setChartYear] = useState(2026)
   const [forecastChartExpanded, setForecastChartExpanded] = useState(false)
 
@@ -218,6 +220,8 @@ const toggleQuarter = (q) => {
             <h1 className="text-xl font-semibold text-slate-800">Dashboard Zarządu</h1>
             <p className="text-slate-500 text-sm mt-0.5">Przegląd forecastów sprzedażowych</p>
           </div>
+          <div className="flex items-center gap-2">
+          <button className="btn-primary" onClick={() => setImportOpen(true)}>Importuj z Excela</button>
           <div className="relative" data-export-picker>
             <button className="btn-primary flex items-center gap-2" onClick={() => setExportOpen(p => !p)}>
               Eksportuj
@@ -230,7 +234,16 @@ const toggleQuarter = (q) => {
               </div>
             )}
           </div>
+          </div>
         </div>
+
+        {importOpen && (
+          <ImportModal
+            users={users}
+            onClose={() => setImportOpen(false)}
+            onImported={() => { fetchData(); fetchStats() }}
+          />
+        )}
 
         <StatsCards stats={stats} loading={statsLoading} />
 

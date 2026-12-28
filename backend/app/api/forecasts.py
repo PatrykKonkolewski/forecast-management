@@ -2,11 +2,12 @@ import csv
 import io
 from decimal import Decimal
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.config import settings
 from app.core.security import get_current_user, require_management
 from app.models.forecast import Forecast, ForecastStage
 from app.models.user import User, UserRole
@@ -14,6 +15,7 @@ from app.schemas.forecast import (
     ForecastCreate, ForecastUpdate, ForecastOut,
     ForecastListResponse, ForecastStats
 )
+from app.services import xlsx_import
 from app.services.history import record_history
 
 router = APIRouter(prefix="/forecasts", tags=["forecasts"])
@@ -46,10 +48,9 @@ def create_forecast(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if current_user.role == UserRole.MANAGEMENT:
-        raise HTTPException(status_code=403, detail="Management cannot create forecasts")
+    owner = _resolve_owner(payload.user_id, current_user, db)
 
-    forecast = Forecast(**payload.model_dump(), user_id=current_user.id)
+    forecast = Forecast(**payload.model_dump(exclude={"user_id"}), user_id=owner.id)
     db.add(forecast)
     db.commit()
     db.refresh(forecast)
@@ -64,8 +65,7 @@ def create_recurring_forecast(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if current_user.role == UserRole.MANAGEMENT:
-        raise HTTPException(status_code=403, detail="Management cannot create forecasts")
+    owner = _resolve_owner(payload.get("user_id"), current_user, db)
 
     import uuid
     from datetime import date
@@ -126,7 +126,7 @@ def create_recurring_forecast(
         q_label = index_to_quarter(open_idx + i)
         q_date = quarter_to_date(q_label)
         forecast = Forecast(
-            user_id=current_user.id,
+            user_id=owner.id,
             client_name=client_name,
             project_name=project_name,
             deal_value=value_per_quarter,
@@ -164,8 +164,7 @@ def delete_recurring_group(
 ):
     query = db.query(Forecast).filter(Forecast.recurring_group_id == group_id)
 
-    if current_user.role == UserRole.SALES:
-        query = query.filter(Forecast.user_id == current_user.id)
+    query = query.filter(Forecast.user_id == current_user.id)
 
     forecasts = query.all()
 
@@ -188,8 +187,7 @@ def update_recurring_group(
     current_user: User = Depends(get_current_user),
 ):
     query = db.query(Forecast).filter(Forecast.recurring_group_id == group_id)
-    if current_user.role == UserRole.SALES:
-        query = query.filter(Forecast.user_id == current_user.id)
+    query = query.filter(Forecast.user_id == current_user.id)
 
     forecasts = query.all()
     if not forecasts:
@@ -257,6 +255,131 @@ def get_my_stats(
     ).all()
     return _compute_stats(forecasts)
 
+def _can_own(user: User) -> bool:
+    return user.role == UserRole.SALES or (user.role == UserRole.MANAGEMENT and settings.MANAGEMENT_CAN_ADD_FORECASTS)
+
+
+def _resolve_owner(user_id, current_user: User, db: Session) -> User:
+    if not _can_own(current_user):
+        raise HTTPException(status_code=403, detail="Management cannot create forecasts")
+    return current_user
+
+
+def _norm(s) -> str:
+    return " ".join((s or "").split()).casefold()
+
+
+@router.post("/management/import")
+def import_forecasts(
+    file: UploadFile = File(...),
+    dry_run: bool = Query(True),
+    user_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_management),
+):
+    """Import z Forecast_szablon.xlsx"""
+    data = file.file.read(5 * 1024 * 1024 + 1)
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Plik jest za duży (max 5 MB)")
+    try:
+        owner_name, rows, rec_rows, errors = xlsx_import.parse(xlsx_import.read_workbook(data))
+    except xlsx_import.ImportFileError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    owner = None
+    if user_id:
+        owner = db.query(User).filter(User.id == user_id).first()
+        if not owner or not owner.is_active or not _can_own(owner):
+            raise HTTPException(status_code=422, detail="Wskazany użytkownik nie jest aktywnym handlowcem")
+    elif not _norm(owner_name):
+        errors.insert(0, {"sheet": "Forecasty", "row": 2, "message": "Brak imienia i nazwiska handlowca w polu B2"})
+    else:
+        matches = [u for u in db.query(User).filter(User.is_active == True).all()
+                   if _can_own(u) and _norm(u.full_name) == _norm(owner_name)]
+        if len(matches) == 1:
+            owner = matches[0]
+        else:
+            msg = ("Nie znaleziono aktywnego handlowca o imieniu i nazwisku: " if not matches
+                   else "Kilku handlowców o takim samym imieniu i nazwisku (wskaż user_id): ") + owner_name
+            errors.insert(0, {"sheet": "Forecasty", "row": 2, "message": msg})
+
+    if not rows and not rec_rows and not errors:
+        errors.append({"sheet": "Forecasty", "row": 4, "message": "W pliku nie ma żadnych wierszy do zaimportowania"})
+
+    new_rows, new_rec, duplicates = [], [], []
+    if owner:
+        seen = set()
+        existing = db.query(Forecast).filter(Forecast.user_id == owner.id).all()
+        def key(client, project, value, close):
+            return (_norm(client), _norm(project), Decimal(value), close)
+        for f in existing:
+            seen.add(key(f.client_name, f.project_name, f.deal_value, f.expected_close_date))
+        for r in rows:
+            k = key(r["client_name"], r["project_name"], r["value"], r["expected_close_date"])
+            if k in seen:
+                duplicates.append({"sheet": "Forecasty", "row": r["row"]})
+            else:
+                seen.add(k)
+                new_rows.append(r)
+        for r in rec_rows:
+            n = r["i_to"] - r["i_from"] + 1
+            per_q = round(r["value"] / n, 2)
+            k = key(r["client_name"], r["project_name"], per_q, xlsx_import.quarter_end(r["q_from"]))
+            if k in seen:
+                duplicates.append({"sheet": "Rekurencyjne", "row": r["row"]})
+            else:
+                seen.add(k)
+                new_rec.append(r)
+
+    result = {
+        "ok": not errors,
+        "dry_run": dry_run,
+        "owner": owner.full_name if owner else None,
+        "forecasts_new": len(new_rows),
+        "recurring_new": len(new_rec),
+        "recurring_quarters": sum(r["i_to"] - r["i_from"] + 1 for r in new_rec),
+        "duplicates": duplicates,
+        "errors": errors,
+        "imported": False,
+    }
+    if errors or dry_run:
+        return result
+
+    import uuid
+    for r in new_rows:
+        f = Forecast(
+            user_id=owner.id, client_name=r["client_name"], project_name=r["project_name"],
+            deal_value=r["value"], margin=r["margin"], probability=r["probability"],
+            expected_close_date=r["expected_close_date"], stage=ForecastStage(r["stage"]),
+            notes=r["notes"], wdrozenie=r["wdrozenie"], producent=r["producent"],
+            data_faktury=r["data_faktury"], data_platnosci=r["data_platnosci"],
+            architektura=r["architektura"],
+        )
+        db.add(f)
+        db.flush()
+        record_history(db, f, 'created', current_user.id)
+    for r in new_rec:
+        n = r["i_to"] - r["i_from"] + 1
+        per_q = round(r["value"] / n, 2)
+        per_m = round(r["margin"] / n, 2) if r["margin"] else None
+        group_id = str(uuid.uuid4())
+        for i in range(n):
+            q = xlsx_import.index_to_quarter(r["i_from"] + i)
+            f = Forecast(
+                user_id=owner.id, client_name=r["client_name"], project_name=r["project_name"],
+                deal_value=per_q, margin=per_m, probability=r["probability"],
+                expected_close_date=xlsx_import.quarter_end(q), stage=ForecastStage(r["stage"]),
+                notes=f"[Rekurencyjny {i+1}/{n}] {r['notes'] or ''}".strip(),
+                recurring_group_id=group_id, wdrozenie=r["wdrozenie"], producent=r["producent"],
+                data_faktury=r["data_faktury"], data_platnosci=r["data_platnosci"],
+                architektura=r["architektura"],
+            )
+            db.add(f)
+            db.flush()
+            record_history(db, f, 'created', current_user.id)
+    db.commit()
+    result["imported"] = True
+    return result
 
 @router.get("/management/stats", response_model=ForecastStats)
 def get_all_stats(

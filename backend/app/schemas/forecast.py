@@ -23,7 +23,7 @@ class ForecastBase(BaseModel):
 
 
 class ForecastCreate(ForecastBase):
-    pass
+    user_id: Optional[int] = None
 
 
 class ForecastUpdate(BaseModel):

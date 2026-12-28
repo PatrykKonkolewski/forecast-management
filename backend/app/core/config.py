@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
+    MANAGEMENT_CAN_ADD_FORECASTS: bool = True
 
     class Config:
         env_file = ".env"
